@@ -1,14 +1,18 @@
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useAuthStore } from '../stores/auth'
 import { fetchEvents, createEvent, updateEvent, deleteEvent as deleteEventRow } from '../lib/eventsApi'
+import { fromPlannerDateTime, toPlannerDateTime } from '../lib/plannerTime'
+import { fetchProfile } from '../lib/profilesApi'
 
 const authStore = useAuthStore()
 
-const currentDate = ref(new Date())
-const days = ref([])
-
-const eventsByDate = reactive({})
+const timeZone = ref('')
+const selectedDate = ref('')
+const events = ref([])
+const loading = ref(true)
+const loadError = ref('')
+const moveError = ref('')
 const saveError = ref('')
 const isSaving = ref(false)
 
@@ -17,7 +21,7 @@ const originalEvent = ref(null)
 
 const colorOptions = ['green', 'orange', 'pink', 'lavender', 'mint', 'yellow', 'sky']
 
-const startHour = ref(1)
+const startHour = ref(0)
 const endHour = ref(23)
 
 const visibleHours = computed(() => {
@@ -40,84 +44,82 @@ function onEndHourChange() {
   }
 }
 
-function addLocalEvent(event) {
-  if (!eventsByDate[event.dateKey]) {
-    eventsByDate[event.dateKey] = []
+function addDays(dateKey, count) {
+  const date = new Date(`${dateKey}T00:00Z`)
+  date.setUTCDate(date.getUTCDate() + count)
+  return date.toISOString().slice(0, 10)
+}
+
+const days = computed(() => {
+  if (!selectedDate.value) return []
+
+  const weekday = new Date(`${selectedDate.value}T00:00Z`).getUTCDay()
+  return Array.from({ length: 7 }, (_, index) => addDays(selectedDate.value, index - weekday))
+})
+
+const eventsByDate = computed(() => {
+  const byDate = Object.fromEntries(days.value.map((day) => [day, []]))
+
+  for (const event of events.value) {
+    const startsAt = toPlannerDateTime(event.starts_at, timeZone.value)
+    const endsAt = toPlannerDateTime(event.ends_at, timeZone.value)
+    const startDay = startsAt.slice(0, 10)
+    const endDay = endsAt.slice(0, 10)
+
+    for (const day of days.value) {
+      if (day < startDay || day > endDay) continue
+
+      const start = day === startDay ? timeToHours(startsAt.slice(11)) : 0
+      const end = day === endDay ? timeToHours(endsAt.slice(11)) : 24
+      if (day !== startDay && end === 0) continue
+
+      byDate[day].push({
+        event,
+        start,
+        end,
+        draggable: day === startDay &&
+          (day === endDay || endsAt === `${addDays(day, 1)}T00:00`) && end > start,
+      })
+    }
   }
-  eventsByDate[event.dateKey].push(event)
+
+  return byDate
+})
+
+function formatDay(day, options) {
+  return new Date(`${day}T00:00Z`).toLocaleDateString('en-US', { ...options, timeZone: 'UTC' })
 }
 
-function removeLocalEvent(event) {
-  const bucket = eventsByDate[event.dateKey]
-  if (!bucket) return
+function toDbPayload(draft, original) {
+  const startsAt = fromPlannerDateTime(draft.startsAt, timeZone.value, original?.starts_at)
+  const endsAt = fromPlannerDateTime(draft.endsAt, timeZone.value, original?.ends_at)
 
-  const index = bucket.indexOf(event)
-  if (index === -1) return
-
-  bucket.splice(index, 1)
-  if (bucket.length === 0) {
-    delete eventsByDate[event.dateKey]
+  if (Date.parse(endsAt) <= Date.parse(startsAt)) {
+    throw new RangeError('End time must be after start time.')
   }
+
+  return { title: draft.title, starts_at: startsAt, ends_at: endsAt, color: draft.color }
 }
 
-function getDateKey(date) {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-
-  return `${year}-${month}-${day}`
-}
-
-function toDateTime(dateKey, time) {
-  const [year, month, day] = dateKey.split('-').map(Number)
-  const [hours, minutes] = time.split(':').map(Number)
-
-  return new Date(year, month - 1, day, hours, minutes)
-}
-
-function toDbPayload(localEvent) {
-  return {
-    title: localEvent.message,
-    starts_at: toDateTime(localEvent.dateKey, localEvent.start).toISOString(),
-    ends_at: toDateTime(localEvent.dateKey, localEvent.end).toISOString(),
-    color: localEvent.color
-  }
-}
-
-function toLocalEvent(row) {
-  const starts = new Date(row.starts_at)
-  const ends = new Date(row.ends_at)
-
-  return {
-    id: row.id,
-    dateKey: getDateKey(starts),
-    message: row.title,
-    start: `${String(starts.getHours()).padStart(2, '0')}:${String(starts.getMinutes()).padStart(2, '0')}`,
-    end: `${String(ends.getHours()).padStart(2, '0')}:${String(ends.getMinutes()).padStart(2, '0')}`,
-    color: row.color
-  }
+function replaceEvent(updated) {
+  events.value = events.value.map((event) => event.id === updated.id ? updated : event)
 }
 
 async function saveEvent() {
   if (isSaving.value) return
 
-  if (editingEvent.value.start >= editingEvent.value.end) {
-    saveError.value = 'End time must be after start time.'
-    return
-  }
-
   isSaving.value = true
   saveError.value = ''
 
   try {
-    const payload = toDbPayload(editingEvent.value)
+    const payload = toDbPayload(editingEvent.value, originalEvent.value)
 
     if (originalEvent.value) {
       const updated = await updateEvent(originalEvent.value.id, payload)
-      Object.assign(originalEvent.value, toLocalEvent(updated))
+      replaceEvent(updated)
     } else {
       const created = await createEvent(authStore.user.id, payload)
-      addLocalEvent(toLocalEvent(created))
+      events.value.push(created)
     }
 
     editingEvent.value = null
@@ -127,31 +129,6 @@ async function saveEvent() {
   } finally {
     isSaving.value = false
   }
-}
-
-function updateWeek() {
-  const date = new Date(currentDate.value)
-
-  const dayOfWeek = date.getDay()
-
-  date.setDate(date.getDate() - dayOfWeek)
-  days.value = []
-
-  for (let i = 0; i < 7; i++) {
-    const newDate = new Date(date)
-    newDate.setDate(date.getDate() + i)
-
-    days.value.push(newDate)
-  }
-}
-
-function previousWeek() {
-  currentDate.value.setDate(currentDate.value.getDate() - 7)
-  updateWeek()
-}
-function nextWeek() {
-  currentDate.value.setDate(currentDate.value.getDate() + 7)
-  updateWeek()
 }
 
 function formatHourLabel(hour) {
@@ -166,98 +143,98 @@ function timeToHours(time) {
   return hours + minutes / 60
 }
 
-function hoursToTime(hours) {
-  const wholeHours = Math.floor(hours)
-  const minutes = Math.round((hours - wholeHours) * 60)
+function dateTimeAtHour(day, hour) {
+  const totalMinutes = Math.round(hour * 60)
+  if (totalMinutes === 24 * 60) return `${addDays(day, 1)}T00:00`
 
-  return `${String(wholeHours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
+  const hours = String(Math.floor(totalMinutes / 60)).padStart(2, '0')
+  const minutes = String(totalMinutes % 60).padStart(2, '0')
+  return `${day}T${hours}:${minutes}`
 }
 
-const dragState = ref(null)
-const draggingEvent = ref(null)
+const dragState = shallowRef(null)
 const justDragged = ref(false)
 
-function startEventDrag(event, pointerEvent) {
-  dragState.value = {
-    event,
-    startClientY: pointerEvent.clientY,
-    originalStart: timeToHours(event.start),
-    duration: timeToHours(event.end) - timeToHours(event.start),
-    moved: false
-  }
-  draggingEvent.value = event
+function startEventDrag(day, segment, pointerEvent) {
+  justDragged.value = false
+  if (!segment.draggable || isSaving.value) return
+
+  moveError.value = ''
+  dragState.value = { day, segment, startClientY: pointerEvent.clientY, shift: 0 }
 
   window.addEventListener('pointermove', onEventDragMove)
   window.addEventListener('pointerup', onEventDragEnd)
+  window.addEventListener('pointercancel', stopEventDrag)
 }
 
 function onEventDragMove(pointerEvent) {
-  if (!dragState.value) return
+  const drag = dragState.value
+  const { segment, startClientY } = drag
+  const delta = Math.round(((pointerEvent.clientY - startClientY) / 50) * 4) / 4
+  dragState.value = { ...drag, shift: Math.max(-segment.start, Math.min(24 - segment.end, delta)) }
+}
 
-  const deltaPx = pointerEvent.clientY - dragState.value.startClientY
-  if (Math.abs(deltaPx) > 3) {
-    dragState.value.moved = true
-  }
-
-  const snappedDeltaHours = Math.round((deltaPx / 50) * 4) / 4
-  const maxStart = Math.max(0, 24 - dragState.value.duration)
-  const newStart = Math.max(0, Math.min(maxStart, dragState.value.originalStart + snappedDeltaHours))
-
-  dragState.value.event.start = hoursToTime(newStart)
-  dragState.value.event.end = hoursToTime(newStart + dragState.value.duration)
+function stopEventDrag() {
+  window.removeEventListener('pointermove', onEventDragMove)
+  window.removeEventListener('pointerup', onEventDragEnd)
+  window.removeEventListener('pointercancel', stopEventDrag)
+  dragState.value = null
 }
 
 async function onEventDragEnd() {
-  window.removeEventListener('pointermove', onEventDragMove)
-  window.removeEventListener('pointerup', onEventDragEnd)
-
-  const draggedEvent = dragState.value?.event
-  const moved = dragState.value?.moved
-
-  dragState.value = null
-  draggingEvent.value = null
-
-  if (!moved) return
+  const drag = dragState.value
+  stopEventDrag()
+  if (!drag?.shift) return
 
   justDragged.value = true
+  isSaving.value = true
+  const { event, start, end } = drag.segment
 
   try {
-    await updateEvent(draggedEvent.id, toDbPayload(draggedEvent))
+    const payload = toDbPayload({
+      title: event.title,
+      color: event.color,
+      startsAt: dateTimeAtHour(drag.day, start + drag.shift),
+      endsAt: dateTimeAtHour(drag.day, end + drag.shift),
+    }, event)
+    replaceEvent(await updateEvent(event.id, payload))
   } catch (error) {
-    console.error('Failed to save rescheduled event', error)
+    moveError.value = error.message ?? 'Could not reschedule this event.'
+  } finally {
+    isSaving.value = false
   }
 }
-
-const isManualEntry = ref(false)
 
 function eventClicked(event) {
   if (justDragged.value) {
     justDragged.value = false
     return
   }
+  if (isSaving.value) return
 
-  isManualEntry.value = false
   originalEvent.value = event
-  editingEvent.value = { ...event }
+  editingEvent.value = {
+    title: event.title,
+    startsAt: toPlannerDateTime(event.starts_at, timeZone.value),
+    endsAt: toPlannerDateTime(event.ends_at, timeZone.value),
+    color: event.color,
+  }
 }
 
-function openNewEvent(day, hour, manual = false) {
-  const endHourValue = Math.min(hour + 1, 23)
-  isManualEntry.value = manual
+function openNewEvent(day, hour) {
   originalEvent.value = null
   editingEvent.value = {
-    dateKey: getDateKey(day),
-    message: '',
-    start: `${String(hour).padStart(2, '0')}:00`,
-    end: `${String(endHourValue).padStart(2, '0')}:00`,
-    color: 'sky'
+    title: '',
+    startsAt: dateTimeAtHour(day, hour),
+    endsAt: dateTimeAtHour(day, hour + 1),
+    color: 'sky',
   }
 }
 
 function openNewEventDefault() {
-  const today = new Date()
-  const todayInView = days.value.find((day) => getDateKey(day) === getDateKey(today))
-  openNewEvent(todayInView ?? days.value[0], today.getHours(), true)
+  const today = toPlannerDateTime(Date.now(), timeZone.value)
+  const dateKey = today.slice(0, 10)
+  openNewEvent(days.value.includes(dateKey) ? dateKey : days.value[0], Number(today.slice(11, 13)))
 }
 
 function closePopup() {
@@ -274,7 +251,7 @@ async function deleteEvent() {
 
   try {
     await deleteEventRow(originalEvent.value.id)
-    removeLocalEvent(originalEvent.value)
+    events.value = events.value.filter((event) => event.id !== originalEvent.value.id)
     editingEvent.value = null
     originalEvent.value = null
   } catch (error) {
@@ -284,14 +261,18 @@ async function deleteEvent() {
   }
 }
 
-updateWeek()
+onBeforeUnmount(stopEventDrag)
 
 onMounted(async () => {
   try {
-    const rows = await fetchEvents()
-    rows.forEach((row) => addLocalEvent(toLocalEvent(row)))
+    const [profile, rows] = await Promise.all([fetchProfile(authStore.user.id), fetchEvents()])
+    selectedDate.value = toPlannerDateTime(Date.now(), profile.timezone).slice(0, 10)
+    timeZone.value = profile.timezone
+    events.value = rows
   } catch (error) {
-    console.error('Failed to load events', error)
+    loadError.value = error.message ?? 'Could not load the calendar.'
+  } finally {
+    loading.value = false
   }
 })
 </script>
@@ -300,7 +281,10 @@ onMounted(async () => {
   <section>
     <p class="home-welcome">Welcome back{{ authStore.user ? `, ${authStore.user.email}` : '' }}</p>
 
-    <div class="calendar-card">
+    <p v-if="loading">Loading calendar…</p>
+    <p v-else-if="loadError" role="alert" class="popup-error">{{ loadError }}</p>
+
+    <div v-else class="calendar-card">
       <div v-if="editingEvent" class="popup-background" @click="closePopup">
 
         <div class="popup" @click.stop>
@@ -309,23 +293,17 @@ onMounted(async () => {
 
           <div class="field">
             <label for="event-title">Title</label>
-            <input id="event-title" v-model="editingEvent.message" placeholder="e.g. Study group, exam, appointment">
+            <input id="event-title" v-model="editingEvent.title" placeholder="e.g. Study group, exam, appointment">
           </div>
 
-          <div v-if="isManualEntry" class="field">
-            <label for="event-date">Date</label>
-            <input id="event-date" v-model="editingEvent.dateKey" type="date">
+          <div class="field">
+            <label for="event-start">Start ({{ timeZone }})</label>
+            <input id="event-start" v-model="editingEvent.startsAt" type="datetime-local">
           </div>
 
-          <div class="field-row">
-            <div class="field">
-              <label for="event-start">Start</label>
-              <input id="event-start" v-model="editingEvent.start" type="time">
-            </div>
-            <div class="field">
-              <label for="event-end">End</label>
-              <input id="event-end" v-model="editingEvent.end" type="time">
-            </div>
+          <div class="field">
+            <label for="event-end">End ({{ timeZone }})</label>
+            <input id="event-end" v-model="editingEvent.endsAt" type="datetime-local">
           </div>
 
           <div class="field">
@@ -360,15 +338,15 @@ onMounted(async () => {
       </div>
       <div class="calendar-header">
         <div class="calendar-nav-group">
-          <button class="calendar-nav" @click="previousWeek()"> &lt; </button>
+          <button class="calendar-nav" @click="selectedDate = addDays(selectedDate, -7)"> &lt; </button>
           <h2 class="calendar-title">
-            {{ days[0].getMonth() === days[6].getMonth()
-              ? days[0].toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
-              : days[0].toLocaleDateString('en-US', { month: 'long' }) + ' - ' +
-              days[6].toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+            {{ days[0].slice(0, 7) === days[6].slice(0, 7)
+              ? formatDay(days[0], { month: 'long', year: 'numeric' })
+              : formatDay(days[0], { month: 'long' }) + ' - ' +
+              formatDay(days[6], { month: 'long', year: 'numeric' })
             }}
           </h2>
-          <button class="calendar-nav" @click="nextWeek()"> &gt; </button>
+          <button class="calendar-nav" @click="selectedDate = addDays(selectedDate, 7)"> &gt; </button>
         </div>
         <button class="new-task-btn" @click="openNewEventDefault()">+ Add Event</button>
       </div>
@@ -386,8 +364,10 @@ onMounted(async () => {
             <option v-for="hour in 24" :key="hour - 1" :value="hour - 1">{{ formatHourLabel(hour - 1) }}</option>
           </select>
         </label>
+        <span class="calendar-timezone">{{ timeZone }}</span>
       </div>
 
+      <p v-if="moveError" role="alert" class="popup-error">{{ moveError }}</p>
       <div class="calendar-body">
 
         <div class="time-bar" :style="{ gridTemplateRows: `repeat(${visibleHours.length}, 50px)` }">
@@ -398,10 +378,10 @@ onMounted(async () => {
 
         <div class="week">
 
-          <div v-for="day in days" :key="day.toDateString()" class="day">
+          <div v-for="day in days" :key="day" class="day">
             <div class="day-name">
-              {{day.toLocaleDateString('en-US', {weekday: 'short' }) }}<br>
-              {{day.toLocaleDateString('en-US', {day: 'numeric' }) }}
+              {{ formatDay(day, { weekday: 'short' }) }}<br>
+              {{ formatDay(day, { day: 'numeric' }) }}
             </div>
 
             <div class="day-content" :style="{ gridTemplateRows: `repeat(${visibleHours.length}, 50px)` }">
@@ -414,18 +394,21 @@ onMounted(async () => {
               ></div>
 
               <div
-                  v-for="event in eventsByDate[getDateKey(day)] || []"
-                  :key="event.id"
+                  v-for="segment in eventsByDate[day]"
+                  :key="segment.event.id"
                   class="event"
-                  :class="[`event-${event.color}`, { 'event--dragging': draggingEvent === event }]"
+                  :class="[`event-${segment.event.color}`, {
+                    'event--draggable': segment.draggable,
+                    'event--dragging': dragState?.segment === segment,
+                  }]"
                   :style="{
-                    top: (timeToHours(event.start) - startHour) * 50 + 'px',
-                    height: (timeToHours(event.end) - timeToHours(event.start)) * 50 + 'px'
+                    top: (segment.start - startHour + (dragState?.segment === segment ? dragState.shift : 0)) * 50 + 'px',
+                    height: Math.max(12, (segment.end - segment.start) * 50) + 'px'
                   }"
-                  @pointerdown="startEventDrag(event, $event)"
-                  @click="eventClicked(event)"
+                  @pointerdown="startEventDrag(day, segment, $event)"
+                  @click="eventClicked(segment.event)"
               >
-                {{ event.message }}
+                {{ segment.event.title }}
               </div>
 
             </div>
@@ -525,8 +508,15 @@ onMounted(async () => {
 
 .hour-range-picker {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 16px;
   margin-bottom: 16px;
+}
+
+.calendar-timezone {
+  color: var(--shell-text-muted);
+  font-size: 13px;
 }
 
 .hour-range-picker label {
@@ -596,15 +586,19 @@ onMounted(async () => {
   color: var(--event-hue);
   font-size: 12px;
   font-weight: 600;
-  cursor: grab;
+  cursor: pointer;
   user-select: none;
-  touch-action: none;
   transition: transform 150ms ease, box-shadow 150ms ease;
 }
 
 .event:hover {
   transform: translateY(-1px);
   box-shadow: 0 4px 10px color-mix(in srgb, var(--shell-text) 15%, transparent);
+}
+
+.event--draggable {
+  cursor: grab;
+  touch-action: none;
 }
 
 .event--dragging {
@@ -700,16 +694,6 @@ onMounted(async () => {
   font-size: 12px;
   font-weight: 600;
   color: var(--shell-text-muted);
-}
-
-.field-row {
-  display: flex;
-  gap: 12px;
-}
-
-.field-row .field {
-  flex: 1;
-  min-width: 0;
 }
 
 .popup input {

@@ -1,12 +1,12 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useAuthStore } from '../stores/auth'
 import { fetchProfile, updateProfile } from '../lib/profilesApi'
 
 const TIMEZONES =
   typeof Intl.supportedValuesOf === 'function'
     ? Intl.supportedValuesOf('timeZone')
-    : ['America/Los_Angeles', 'America/Denver', 'America/Chicago', 'America/New_York', 'UTC']
+    : ['America/Los_Angeles', 'America/Denver', 'America/Chicago', 'America/New_York']
 
 const authStore = useAuthStore()
 
@@ -19,6 +19,7 @@ const saveMessage = ref('')
 const email = ref('')
 const displayName = ref('')
 const timezone = ref('America/Los_Angeles')
+const timeZoneOptions = computed(() => [...new Set(['UTC', ...TIMEZONES, timezone.value])])
 const defaultFocusMinutes = ref(25)
 const defaultBreakMinutes = ref(5)
 
@@ -93,7 +94,7 @@ onMounted(async () => {
       <div class="field">
         <label for="settings-timezone">Timezone</label>
         <select id="settings-timezone" v-model="timezone">
-          <option v-for="tz in TIMEZONES" :key="tz" :value="tz">{{ tz }}</option>
+          <option v-for="tz in timeZoneOptions" :key="tz" :value="tz">{{ tz }}</option>
         </select>
       </div>
 

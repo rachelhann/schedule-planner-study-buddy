@@ -2,6 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { fromPlannerDateTime, toPlannerDateTime } from '../lib/plannerTime'
+import { fetchProfile } from '../lib/profilesApi'
 import { fetchTasks, createTask, updateTask, deleteTask } from '../lib/tasksApi'
 
 const PRIORITIES = ['low', 'normal', 'high']
@@ -10,6 +12,8 @@ const authStore = useAuthStore()
 const router = useRouter()
 
 const tasks = ref([])
+const timeZone = ref('')
+let dueDateFormatter
 const loading = ref(true)
 const loadError = ref('')
 
@@ -17,12 +21,6 @@ const editingTask = ref(null)
 const originalTask = ref(null)
 const saveError = ref('')
 const isSaving = ref(false)
-
-function toInputDateTime(date) {
-  const d = new Date(date)
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
 
 const incompleteTasks = computed(() =>
   [...tasks.value].filter((t) => !t.completed).sort((a, b) => new Date(a.due_at) - new Date(b.due_at))
@@ -36,17 +34,20 @@ function isOverdue(task) {
 }
 
 function formatDueAt(iso) {
-  return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  return dueDateFormatter.format(new Date(iso))
 }
 
 function openNewTask() {
   saveError.value = ''
   originalTask.value = null
+  const defaultDueAt = new Date(Date.now() + 60 * 60 * 1000)
+  defaultDueAt.setUTCSeconds(0, 0)
   editingTask.value = {
     title: '',
     notes: '',
     category: '',
-    due_at: toInputDateTime(new Date(Date.now() + 60 * 60 * 1000)),
+    due_at: toPlannerDateTime(defaultDueAt, timeZone.value),
+    initialDueAt: defaultDueAt.toISOString(),
     priority: 'normal',
   }
 }
@@ -58,7 +59,8 @@ function openEditTask(task) {
     title: task.title,
     notes: task.notes ?? '',
     category: task.category ?? '',
-    due_at: toInputDateTime(task.due_at),
+    due_at: toPlannerDateTime(task.due_at, timeZone.value),
+    initialDueAt: task.due_at,
     priority: task.priority,
   }
 }
@@ -83,7 +85,7 @@ async function saveTask() {
       title: editingTask.value.title.trim(),
       notes: editingTask.value.notes.trim() || null,
       category: editingTask.value.category.trim() || null,
-      due_at: new Date(editingTask.value.due_at).toISOString(),
+      due_at: fromPlannerDateTime(editingTask.value.due_at, timeZone.value, editingTask.value.initialDueAt),
       priority: editingTask.value.priority,
     }
 
@@ -137,7 +139,12 @@ onMounted(async () => {
     return
   }
   try {
-    tasks.value = await fetchTasks(userId)
+    const [profile, rows] = await Promise.all([fetchProfile(userId), fetchTasks(userId)])
+    dueDateFormatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: profile.timezone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    })
+    timeZone.value = profile.timezone
+    tasks.value = rows
   } catch (error) {
     loadError.value = error.message ?? 'Could not load your tasks.'
   } finally {
@@ -150,7 +157,7 @@ onMounted(async () => {
   <section class="tasks-page">
     <div class="tasks-page__heading">
       <p class="tasks-page__subtitle">Keep track of what's due, and jump straight into a focus session for it.</p>
-      <button type="button" class="tasks-page__add-btn" @click="openNewTask">+ Add Task</button>
+      <button v-if="timeZone" type="button" class="tasks-page__add-btn" @click="openNewTask">+ Add Task</button>
     </div>
 
     <p v-if="loading" class="tasks-page__status">Loading your tasks...</p>
@@ -235,7 +242,7 @@ onMounted(async () => {
             <input id="task-category" v-model="editingTask.category" placeholder="e.g. Math" />
           </div>
           <div class="field">
-            <label for="task-due">Due</label>
+            <label for="task-due">Due ({{ timeZone }})</label>
             <input id="task-due" v-model="editingTask.due_at" type="datetime-local" />
           </div>
         </div>
