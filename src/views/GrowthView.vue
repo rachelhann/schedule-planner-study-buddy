@@ -2,16 +2,17 @@
 import { computed, onMounted, ref } from 'vue'
 import { useAuthStore } from '../stores/auth'
 import { GROWTH_STAGES as STAGES, SESSIONS_PER_STAGE, getStageIndex } from '../lib/growthStages'
-import { fetchCompletedSessionCount } from '../lib/studySessionsApi'
+import { fetchCompletedSessions } from '../lib/studySessionsApi'
+import { computeStreaks } from '../lib/streaks'
 import PlantIllustration from '../components/PlantIllustration.vue'
 
 const authStore = useAuthStore()
 const totalSessions = ref(0)
-
-// placeholder state. TODO(backend): replace these with real streak/history
-// data once that's tracked; totalSessions above is already real.
 const currentStreak = ref(0)
 const longestStreak = ref(0)
+
+// TODO(backend): real growth-history entries need a dedicated table to
+// record each stage transition's date; not tracked yet.
 const growthHistory = ref([
   { label: 'Planted seedling', date: 'Today' },
 ])
@@ -28,9 +29,13 @@ onMounted(async () => {
   const userId = authStore.user?.id
   if (!userId) return
   try {
-    totalSessions.value = await fetchCompletedSessionCount(userId)
+    const sessions = await fetchCompletedSessions(userId)
+    totalSessions.value = sessions.length
+    const { current, longest } = computeStreaks(sessions.map((s) => new Date(s.started_at)))
+    currentStreak.value = current
+    longestStreak.value = longest
   } catch (error) {
-    console.error('Failed to load completed session count', error)
+    console.error('Failed to load completed sessions', error)
   }
 })
 </script>

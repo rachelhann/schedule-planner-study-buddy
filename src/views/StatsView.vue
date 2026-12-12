@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useAuthStore } from '../stores/auth'
 import { fetchCompletedSessions } from '../lib/studySessionsApi'
 import { GROWTH_STAGES, SESSIONS_PER_STAGE } from '../lib/growthStages'
+import { computeStreaks } from '../lib/streaks'
 import PlantIllustration from '../components/PlantIllustration.vue'
 
 const DAY_ORDER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -110,39 +111,9 @@ const sessionsCountDetail = computed(() => {
   return `${arrow} ${Math.abs(diff)} sessions vs last month`
 })
 
-// Streaks, based on distinct calendar days with at least one completed session.
-const activeDayKeys = computed(() => new Set(sessions.value.map((s) => s.dateKey)))
-
-const currentStreak = computed(() => {
-  const keys = activeDayKeys.value
-  if (keys.size === 0) return 0
-  let cursor = startOfDay(new Date())
-  if (!keys.has(dateKey(cursor))) {
-    cursor = addDays(cursor, -1)
-    if (!keys.has(dateKey(cursor))) return 0
-  }
-  let streak = 0
-  while (keys.has(dateKey(cursor))) {
-    streak += 1
-    cursor = addDays(cursor, -1)
-  }
-  return streak
-})
-
-const longestStreak = computed(() => {
-  const keys = [...activeDayKeys.value].sort()
-  if (keys.length === 0) return 0
-  let best = 1
-  let run = 1
-  for (let i = 1; i < keys.length; i += 1) {
-    const prevDate = new Date(keys[i - 1])
-    const curDate = new Date(keys[i])
-    const diffDays = Math.round((curDate - prevDate) / 86400000)
-    run = diffDays === 1 ? run + 1 : 1
-    best = Math.max(best, run)
-  }
-  return best
-})
+const streaks = computed(() => computeStreaks(sessions.value.map((s) => s.startedAt)))
+const currentStreak = computed(() => streaks.value.current)
+const longestStreak = computed(() => streaks.value.longest)
 
 // Sessions this week (Monday - Sunday).
 const weekStart = startOfWeek(new Date())
