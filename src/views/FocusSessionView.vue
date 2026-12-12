@@ -5,6 +5,7 @@ import { useAuthStore } from '../stores/auth'
 import { GROWTH_STAGES, SESSIONS_PER_STAGE, getStageIndex } from '../lib/growthStages'
 import { fetchCompletedSessionCount, logCompletedSession } from '../lib/studySessionsApi'
 import { createNotification } from '../lib/notificationsApi'
+import { fetchProfile } from '../lib/profilesApi'
 
 const authStore = useAuthStore()
 const route = useRoute()
@@ -148,10 +149,28 @@ onBeforeUnmount(() => {
 onMounted(async () => {
   const userId = authStore.user?.id
   if (!userId) return
+
   try {
     totalCompletedSessions.value = await fetchCompletedSessionCount(userId)
   } catch (error) {
     console.error('Failed to load completed session count', error)
+  }
+
+  try {
+    const profile = await fetchProfile(userId)
+    const matchingPreset = PRESETS.find(
+      (p) => p.work === profile.default_focus_minutes && p.break === profile.default_break_minutes
+    )
+    if (matchingPreset) {
+      applyPreset(matchingPreset)
+    } else if (!running.value) {
+      activePreset.value = 'custom'
+      workMinutes.value = profile.default_focus_minutes
+      breakMinutes.value = profile.default_break_minutes
+      remainingSeconds.value = totalSeconds.value
+    }
+  } catch (error) {
+    console.error('Failed to load profile defaults', error)
   }
 })
 </script>
