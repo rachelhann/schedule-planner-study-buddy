@@ -23,10 +23,10 @@ export async function fetchCompletedSessions(userId) {
   return data
 }
 
-export async function logCompletedSession(userId, startedAt, endedAt) {
+export async function logCompletedSession(userId, startedAt, endedAt, taskId = null) {
   const { data, error } = await supabase
     .from('study_sessions')
-    .insert({ user_id: userId, started_at: startedAt, ended_at: endedAt, completed: true })
+    .insert({ user_id: userId, started_at: startedAt, ended_at: endedAt, completed: true, task_id: taskId })
     .select()
     .single()
 

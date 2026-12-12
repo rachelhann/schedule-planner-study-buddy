@@ -11,6 +11,7 @@ const routes = [
     meta: { public: true, skipAuthRedirect: true },
   },
   { path: '/', name: 'home', component: () => import('../views/HomeView.vue'), meta: { title: 'Home' } },
+  { path: '/tasks', name: 'tasks', component: () => import('../views/TasksView.vue'), meta: { title: 'Tasks' } },
   { path: '/focus', name: 'focus', component: () => import('../views/FocusSessionView.vue'), meta: { title: 'Focus Session' } },
   { path: '/growth', name: 'growth', component: () => import('../views/GrowthView.vue'), meta: { title: 'Growth' } },
   { path: '/stats', name: 'stats', component: () => import('../views/StatsView.vue'), meta: { title: 'Stats' } },
