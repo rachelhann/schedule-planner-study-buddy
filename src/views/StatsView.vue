@@ -2,16 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { useAuthStore } from '../stores/auth'
 import { fetchCompletedSessions } from '../lib/studySessionsApi'
+import { GROWTH_STAGES, SESSIONS_PER_STAGE } from '../lib/growthStages'
 import PlantIllustration from '../components/PlantIllustration.vue'
 
-const GROWTH_STAGES = [
-  { key: 'seedling', label: 'Seedling' },
-  { key: 'sprout', label: 'Sprout' },
-  { key: 'budding', label: 'Budding' },
-  { key: 'blooming', label: 'Blooming' },
-  { key: 'full-bloom', label: 'Full Bloom' },
-]
-const SESSIONS_PER_STAGE = 15
 const DAY_ORDER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const dayNames = { Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday', Sun: 'Sunday' }
 

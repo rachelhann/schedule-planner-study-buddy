@@ -1,5 +1,16 @@
 import { supabase } from './supabaseClient'
 
+export async function fetchCompletedSessionCount(userId) {
+  const { count, error } = await supabase
+    .from('study_sessions')
+    .select('*', { count: 'exact', head: true })
+    .eq('user_id', userId)
+    .eq('completed', true)
+
+  if (error) throw error
+  return count ?? 0
+}
+
 export async function fetchCompletedSessions(userId) {
   const { data, error } = await supabase
     .from('study_sessions')
