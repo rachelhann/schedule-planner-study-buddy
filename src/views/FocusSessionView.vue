@@ -1,44 +1,27 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, toRefs } from 'vue'
+import { storeToRefs } from 'pinia'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { PRESETS, useFocusTimer } from '../stores/focusTimer'
 import { GROWTH_STAGES, SESSIONS_PER_STAGE, getStageIndex } from '../lib/growthStages'
-import { fetchCompletedSessionCount, logCompletedSession } from '../lib/studySessionsApi'
-import { createNotification } from '../lib/notificationsApi'
+import { fetchCompletedSessionCount } from '../lib/studySessionsApi'
 import { fetchProfile } from '../lib/profilesApi'
 
 const authStore = useAuthStore()
 const route = useRoute()
-
-const selectedTaskId = ref(typeof route.query.task === 'string' ? route.query.task : null)
-const selectedTaskTitle = ref(typeof route.query.title === 'string' ? route.query.title : '')
-
-function clearSelectedTask() {
-  selectedTaskId.value = null
-  selectedTaskTitle.value = ''
-}
-
-const PRESETS = [
-  { key: '25-5', label: '25 / 5', work: 25, break: 5 },
-  { key: '50-10', label: '50 / 10', work: 50, break: 10 },
-]
+const router = useRouter()
+const timer = useFocusTimer()
+const { running, remainingSeconds, totalSeconds, totalCompletedSessions, clock } = storeToRefs(timer)
+const { mode, completedSessions, selectedTaskId, selectedTaskTitle, activePreset,
+  workMinutes, breakMinutes } = toRefs(timer.state)
+const { restartInterval, toggleRunning } = timer
 const TARGET_ROUNDS = 4
 
-const activePreset = ref(PRESETS[0].key)
-const workMinutes = ref(PRESETS[0].work)
-const breakMinutes = ref(PRESETS[0].break)
-
-const mode = ref('work') // 'work' | 'break'
-const remainingSeconds = ref(workMinutes.value * 60)
-const running = ref(false)
-const completedSessions = ref(0)
-const totalCompletedSessions = ref(0)
-
-let intervalId = null
-
-const totalSeconds = computed(() => Math.max(1, mode.value === 'work' ? workMinutes.value : breakMinutes.value) * 60)
-const minutesLabel = computed(() => Math.floor(remainingSeconds.value / 60))
-const secondsLabel = computed(() => String(remainingSeconds.value % 60).padStart(2, '0'))
+if (typeof route.query.task === 'string') {
+  timer.selectTask(route.query.task, typeof route.query.title === 'string' ? route.query.title : '')
+  router.replace({ name: 'focus' })
+}
 
 const ringCircumference = 2 * Math.PI * 90
 const ringOffset = computed(() => {
@@ -65,109 +48,23 @@ const sessionsToNextStage = computed(() => {
   return SESSIONS_PER_STAGE - (totalCompletedSessions.value % SESSIONS_PER_STAGE)
 })
 
-async function recordCompletedSession() {
-  const userId = authStore.user?.id
-  if (!userId) return
-
-  const previousStageIndex = getStageIndex(totalCompletedSessions.value)
-  const endedAt = new Date()
-  const startedAt = new Date(endedAt.getTime() - workMinutes.value * 60000)
-
-  try {
-    await logCompletedSession(userId, startedAt.toISOString(), endedAt.toISOString(), selectedTaskId.value)
-    totalCompletedSessions.value += 1
-
-    const newStageIndex = getStageIndex(totalCompletedSessions.value)
-    if (newStageIndex > previousStageIndex) {
-      await createNotification(userId, {
-        title: `Your plant grew! Now ${GROWTH_STAGES[newStageIndex].label}`,
-        message: `You've completed ${totalCompletedSessions.value} focus sessions.`,
-        scheduled_for: endedAt.toISOString(),
-      })
-    }
-  } catch (error) {
-    console.error('Failed to record completed session', error)
-  }
-}
-
-function tick() {
-  if (remainingSeconds.value > 0) {
-    remainingSeconds.value -= 1
-    return
-  }
-  if (mode.value === 'work') {
-    completedSessions.value += 1
-    mode.value = 'break'
-    remainingSeconds.value = totalSeconds.value
-    recordCompletedSession()
-  } else {
-    mode.value = 'work'
-    remainingSeconds.value = totalSeconds.value
-  }
-}
-
-function toggleRunning() {
-  if (running.value) {
-    running.value = false
-    clearInterval(intervalId)
-    intervalId = null
-  } else {
-    running.value = true
-    intervalId = setInterval(tick, 1000)
-  }
-}
-
-function restartInterval() {
-  running.value = false
-  clearInterval(intervalId)
-  intervalId = null
-  remainingSeconds.value = totalSeconds.value
-}
-
-function applyPreset(preset) {
-  if (running.value) return
-  activePreset.value = preset.key
-  workMinutes.value = preset.work
-  breakMinutes.value = preset.break
-  remainingSeconds.value = (mode.value === 'work' ? preset.work : preset.break) * 60
-}
-
-function useCustom() {
-  if (running.value) return
-  activePreset.value = 'custom'
-}
-
-watch([workMinutes, breakMinutes], () => {
-  if (running.value) return
-  remainingSeconds.value = totalSeconds.value
-})
-
-onBeforeUnmount(() => {
-  clearInterval(intervalId)
-})
-
 onMounted(async () => {
   const userId = authStore.user?.id
   if (!userId) return
-
+  const initial = timer.state
   try {
-    totalCompletedSessions.value = await fetchCompletedSessionCount(userId)
+    const count = await fetchCompletedSessionCount(userId)
+    if (timer.state !== initial) return
+    totalCompletedSessions.value = Math.max(count, totalCompletedSessions.value)
   } catch (error) {
     console.error('Failed to load completed session count', error)
   }
 
+  if (initial.configured || running.value || initial.pausedMs !== null) return
   try {
     const profile = await fetchProfile(userId)
-    const matchingPreset = PRESETS.find(
-      (p) => p.work === profile.default_focus_minutes && p.break === profile.default_break_minutes
-    )
-    if (matchingPreset) {
-      applyPreset(matchingPreset)
-    } else if (!running.value) {
-      activePreset.value = 'custom'
-      workMinutes.value = profile.default_focus_minutes
-      breakMinutes.value = profile.default_break_minutes
-      remainingSeconds.value = totalSeconds.value
+    if (timer.state === initial && !initial.configured) {
+      timer.applyDefaults(profile.default_focus_minutes, profile.default_break_minutes)
     }
   } catch (error) {
     console.error('Failed to load profile defaults', error)
@@ -182,7 +79,7 @@ onMounted(async () => {
 
       <div v-if="selectedTaskId" class="focus-page__task-pill">
         <span>Focusing on: <strong>{{ selectedTaskTitle || 'selected task' }}</strong></span>
-        <button type="button" class="focus-page__task-clear" @click="clearSelectedTask">&times;</button>
+        <button type="button" class="focus-page__task-clear" @click="timer.selectTask(null, '')">&times;</button>
       </div>
 
       <section class="focus-page__card">
@@ -205,7 +102,7 @@ onMounted(async () => {
             />
           </svg>
           <div class="focus-page__ring-label">
-            <strong>{{ minutesLabel }}:{{ secondsLabel }}</strong>
+            <strong>{{ clock }}</strong>
             <span>remaining</span>
           </div>
         </div>
@@ -225,7 +122,7 @@ onMounted(async () => {
             class="focus-page__pill"
             :class="{ 'focus-page__pill--active': activePreset === preset.key }"
             :disabled="running"
-            @click="applyPreset(preset)"
+            @click="timer.configure(preset.work, preset.break, preset.key)"
           >
             {{ preset.label }}
           </button>
@@ -234,7 +131,7 @@ onMounted(async () => {
             class="focus-page__pill"
             :class="{ 'focus-page__pill--active': activePreset === 'custom' }"
             :disabled="running"
-            @click="useCustom"
+            @click="timer.configure(workMinutes, breakMinutes)"
           >
             Custom
           </button>
@@ -243,11 +140,11 @@ onMounted(async () => {
         <div v-if="activePreset === 'custom'" class="focus-page__custom">
           <label>
             Work minutes
-            <input v-model.number="workMinutes" type="number" min="1" max="120" :disabled="running" />
+            <input :value="workMinutes" @change="timer.configure(Math.max(1, Math.min(120, $event.target.valueAsNumber || 1)), breakMinutes)" type="number" min="1" max="120" :disabled="running" />
           </label>
           <label>
             Break minutes
-            <input v-model.number="breakMinutes" type="number" min="1" max="60" :disabled="running" />
+            <input :value="breakMinutes" @change="timer.configure(workMinutes, Math.max(1, Math.min(60, $event.target.valueAsNumber || 1)))" type="number" min="1" max="60" :disabled="running" />
           </label>
         </div>
       </section>

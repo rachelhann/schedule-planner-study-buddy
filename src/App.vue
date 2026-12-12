@@ -1,7 +1,10 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from './stores/auth'
+
+import { useFocusTimer } from './stores/focusTimer'
+import { finishFocusSession } from './lib/studySessionsApi'
 
 const NAV_ITEMS = [
   { name: 'home', label: 'Home', to: '/' },
@@ -16,6 +19,18 @@ const NAV_ITEMS = [
 const authStore = useAuthStore()
 const route = useRoute()
 const router = useRouter()
+
+const timer = useFocusTimer()
+watch(() => authStore.user?.id, (userId) => {
+  timer.initialize(userId, async (end, minutes, taskId) => {
+    try {
+      const count = await finishFocusSession(userId, end, minutes, taskId)
+      if (authStore.user?.id === userId) timer.totalCompletedSessions = count
+    } catch (error) {
+      console.error('Failed to save focus session or update growth', error)
+    }
+  })
+}, { immediate: true })
 
 const userInitial = computed(() => authStore.user?.email?.[0]?.toUpperCase() ?? '?')
 
@@ -72,6 +87,9 @@ async function handleSignOut() {
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
             {{ item.label }}
+            <span v-if="item.name === 'focus' && timer.running" class="timer-clock">
+              {{ timer.state.mode === 'break' ? 'Break ' : '' }}{{ timer.clock }}
+            </span>
           </RouterLink>
         </nav>
 
@@ -157,6 +175,14 @@ async function handleSignOut() {
   color: var(--shell-text-muted);
   text-decoration: none;
   font-size: 0.92rem;
+}
+
+.timer-clock {
+  margin-left: auto;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--shell-green);
+  white-space: nowrap;
 }
 
 .app-sidebar__nav-item svg {

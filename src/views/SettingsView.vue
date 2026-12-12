@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import { useFocusTimer } from '../stores/focusTimer'
 import { useAuthStore } from '../stores/auth'
 import { fetchProfile, updateProfile } from '../lib/profilesApi'
 
@@ -8,6 +9,7 @@ const TIMEZONES =
     ? Intl.supportedValuesOf('timeZone')
     : ['America/Los_Angeles', 'America/Denver', 'America/Chicago', 'America/New_York']
 
+const timer = useFocusTimer()
 const authStore = useAuthStore()
 
 const loading = ref(true)
@@ -44,6 +46,7 @@ async function handleSave() {
       default_focus_minutes: defaultFocusMinutes.value,
       default_break_minutes: defaultBreakMinutes.value,
     })
+    timer.applyDefaults(defaultFocusMinutes.value, defaultBreakMinutes.value)
     saveMessage.value = 'Settings saved.'
   } catch (error) {
     saveError.value = error.message ?? 'Could not save your settings.'

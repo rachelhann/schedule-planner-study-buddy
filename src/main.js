@@ -8,9 +8,9 @@ import { useAuthStore } from './stores/auth'
 const app = createApp(App)
 
 app.use(createPinia())
-app.use(router)
 
 const authStore = useAuthStore()
 authStore.init().then(() => {
+  app.use(router)
   app.mount('#app')
 })

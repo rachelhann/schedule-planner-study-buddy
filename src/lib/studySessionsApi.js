@@ -1,4 +1,6 @@
 import { supabase } from './supabaseClient'
+import { getStageIndex, GROWTH_STAGES } from './growthStages'
+import { createNotification } from './notificationsApi'
 
 export async function fetchCompletedSessionCount(userId) {
   const { count, error } = await supabase
@@ -32,4 +34,20 @@ export async function logCompletedSession(userId, startedAt, endedAt, taskId = n
 
   if (error) throw error
   return data
+}
+
+export async function finishFocusSession(userId, end, minutes, taskId) {
+  const endedAt = new Date(end).toISOString()
+  const startedAt = new Date(end - minutes * 60000).toISOString()
+  await logCompletedSession(userId, startedAt, endedAt, taskId)
+  const count = await fetchCompletedSessionCount(userId)
+  const stage = getStageIndex(count)
+  if (stage > getStageIndex(count - 1)) {
+    await createNotification(userId, {
+      title: `Your plant grew! Now ${GROWTH_STAGES[stage].label}`,
+      message: `You've completed ${count} focus sessions.`,
+      scheduled_for: endedAt,
+    })
+  }
+  return count
 }
