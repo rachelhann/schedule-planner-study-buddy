@@ -9,4 +9,21 @@ if (!supabaseUrl || !supabaseAnonKey) {
   )
 }
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey)
+let rememberMe = true
+
+export function setRememberMe(remember) {
+  rememberMe = remember
+}
+
+const rememberAwareStorage = {
+  getItem: (key) => (localStorage.getItem(key) ?? sessionStorage.getItem(key)),
+  setItem: (key, value) => (rememberMe ? localStorage : sessionStorage).setItem(key, value),
+  removeItem: (key) => {
+    localStorage.removeItem(key)
+    sessionStorage.removeItem(key)
+  },
+}
+
+export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  auth: { storage: rememberAwareStorage },
+})

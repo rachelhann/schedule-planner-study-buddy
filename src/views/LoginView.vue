@@ -1,11 +1,14 @@
 <script setup>
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { setRememberMe } from '../lib/supabaseClient'
 
 const email = ref('')
 const password = ref('')
+const rememberMe = ref(true)
 const error = ref('')
+const message = ref(useRoute().query.reset === '1' ? 'Your password has been updated. Log in with your new password.' : '')
 const loading = ref(false)
 
 const authStore = useAuthStore()
@@ -13,14 +16,31 @@ const router = useRouter()
 
 async function handleSubmit() {
   error.value = ''
+  message.value = ''
   loading.value = true
   try {
+    setRememberMe(rememberMe.value)
     await authStore.signIn(email.value, password.value)
     router.push({ name: 'home' })
   } catch (err) {
     error.value = err.message
   } finally {
     loading.value = false
+  }
+}
+
+async function handleForgotPassword() {
+  error.value = ''
+  message.value = ''
+  if (!email.value) {
+    error.value = 'Enter your email above, then click Forgot password.'
+    return
+  }
+  try {
+    await authStore.resetPassword(email.value)
+    message.value = 'Check your email for a link to reset your password.'
+  } catch (err) {
+    error.value = err.message
   }
 }
 </script>
@@ -74,12 +94,13 @@ async function handleSubmit() {
           </label>
           <div class="auth-page__options">
             <label class="auth-page__remember">
-              <input type="checkbox" />
+              <input v-model="rememberMe" type="checkbox" />
               <span>Remember me</span>
             </label>
-            <button type="button" class="auth-page__text-button">Forgot password?</button>
+            <button type="button" class="auth-page__text-button" @click="handleForgotPassword">Forgot password?</button>
           </div>
           <p v-if="error" class="auth-page__error">{{ error }}</p>
+          <p v-if="message" class="auth-page__message">{{ message }}</p>
           <button class="auth-page__primary" type="submit" :disabled="loading">
             {{ loading ? 'Logging in...' : 'Log in' }}
           </button>
@@ -420,6 +441,14 @@ input:focus {
 
 .auth-page__error {
   color: #c0392b;
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.auth-page__message {
+  color: #2c7a4b;
   margin: 0;
   font-family: system-ui, sans-serif;
   font-size: 16px;

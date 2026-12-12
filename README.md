@@ -16,13 +16,13 @@ sessions, streaks, and a growth mechanic (pet/plant) tied to study habits.
    ```
    npm install
    ```
-2. Create .env file in project root
-
-3. Paste env variables into .env file
-   
-4. TODO: Apply the database schema in `supabase/schema.sql` via the Supabase SQL
+2. Copy `.env.example` to `.env` and fill in your Supabase project's URL and anon key:
+   ```
+   cp .env.example .env
+   ```
+3. Apply the database schema in `supabase/schema.sql` via the Supabase SQL
    editor (or `supabase db push` if using the Supabase CLI).
-5. Run the dev server:
+4. Run the dev server:
    ```
    npm run dev
    ```
