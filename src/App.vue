@@ -25,7 +25,7 @@ async function handleSignOut() {
 
 <template>
   <div v-if="!authStore.loading" class="app-shell">
-    <template v-if="authStore.user">
+    <template v-if="authStore.user && !route.meta.public">
       <aside class="app-sidebar">
         <div class="app-sidebar__brand">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">

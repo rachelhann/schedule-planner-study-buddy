@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useAuthStore } from '../stores/auth'
 import { GROWTH_STAGES, SESSIONS_PER_STAGE, getStageIndex } from '../lib/growthStages'
-import { fetchCompletedSessionCount, createCompletedSession } from '../lib/sessionsApi'
+import { fetchCompletedSessionCount, logCompletedSession } from '../lib/studySessionsApi'
 import { createNotification } from '../lib/notificationsApi'
 
 const authStore = useAuthStore()
@@ -25,9 +25,7 @@ const totalCompletedSessions = ref(0)
 
 let intervalId = null
 
-const totalSeconds = computed(() =>
-  Math.max(1, Math.round((mode.value === 'work' ? workMinutes.value : breakMinutes.value) * 60))
-)
+const totalSeconds = computed(() => Math.max(1, mode.value === 'work' ? workMinutes.value : breakMinutes.value) * 60)
 const minutesLabel = computed(() => Math.floor(remainingSeconds.value / 60))
 const secondsLabel = computed(() => String(remainingSeconds.value % 60).padStart(2, '0'))
 
@@ -57,20 +55,20 @@ const sessionsToNextStage = computed(() => {
 })
 
 async function recordCompletedSession() {
+  const userId = authStore.user?.id
+  if (!userId) return
+
   const previousStageIndex = getStageIndex(totalCompletedSessions.value)
   const endedAt = new Date()
   const startedAt = new Date(endedAt.getTime() - workMinutes.value * 60000)
 
   try {
-    await createCompletedSession(authStore.user.id, {
-      startedAt: startedAt.toISOString(),
-      endedAt: endedAt.toISOString(),
-    })
+    await logCompletedSession(userId, startedAt.toISOString(), endedAt.toISOString())
     totalCompletedSessions.value += 1
 
     const newStageIndex = getStageIndex(totalCompletedSessions.value)
     if (newStageIndex > previousStageIndex) {
-      await createNotification(authStore.user.id, {
+      await createNotification(userId, {
         title: `Your plant grew! Now ${GROWTH_STAGES[newStageIndex].label}`,
         message: `You've completed ${totalCompletedSessions.value} focus sessions.`,
         scheduled_for: endedAt.toISOString(),
@@ -138,8 +136,10 @@ onBeforeUnmount(() => {
 })
 
 onMounted(async () => {
+  const userId = authStore.user?.id
+  if (!userId) return
   try {
-    totalCompletedSessions.value = await fetchCompletedSessionCount()
+    totalCompletedSessions.value = await fetchCompletedSessionCount(userId)
   } catch (error) {
     console.error('Failed to load completed session count', error)
   }
@@ -209,7 +209,7 @@ onMounted(async () => {
         <div v-if="activePreset === 'custom'" class="focus-page__custom">
           <label>
             Work minutes
-            <input v-model.number="workMinutes" type="number" min="0.0334" max="120" step="0.01" :disabled="running" />
+            <input v-model.number="workMinutes" type="number" min="1" max="120" :disabled="running" />
           </label>
           <label>
             Break minutes
