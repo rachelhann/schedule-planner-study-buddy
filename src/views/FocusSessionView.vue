@@ -1,11 +1,21 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { GROWTH_STAGES, SESSIONS_PER_STAGE, getStageIndex } from '../lib/growthStages'
 import { fetchCompletedSessionCount, logCompletedSession } from '../lib/studySessionsApi'
 import { createNotification } from '../lib/notificationsApi'
 
 const authStore = useAuthStore()
+const route = useRoute()
+
+const selectedTaskId = ref(typeof route.query.task === 'string' ? route.query.task : null)
+const selectedTaskTitle = ref(typeof route.query.title === 'string' ? route.query.title : '')
+
+function clearSelectedTask() {
+  selectedTaskId.value = null
+  selectedTaskTitle.value = ''
+}
 
 const PRESETS = [
   { key: '25-5', label: '25 / 5', work: 25, break: 5 },
@@ -63,7 +73,7 @@ async function recordCompletedSession() {
   const startedAt = new Date(endedAt.getTime() - workMinutes.value * 60000)
 
   try {
-    await logCompletedSession(userId, startedAt.toISOString(), endedAt.toISOString())
+    await logCompletedSession(userId, startedAt.toISOString(), endedAt.toISOString(), selectedTaskId.value)
     totalCompletedSessions.value += 1
 
     const newStageIndex = getStageIndex(totalCompletedSessions.value)
@@ -150,6 +160,11 @@ onMounted(async () => {
   <div class="focus-page">
     <div class="focus-page__main">
       <p class="focus-page__subtitle">Round {{ currentRound }} of {{ TARGET_ROUNDS }}</p>
+
+      <div v-if="selectedTaskId" class="focus-page__task-pill">
+        <span>Focusing on: <strong>{{ selectedTaskTitle || 'selected task' }}</strong></span>
+        <button type="button" class="focus-page__task-clear" @click="clearSelectedTask">&times;</button>
+      </div>
 
       <section class="focus-page__card">
         <div class="focus-page__badges">
@@ -269,6 +284,29 @@ onMounted(async () => {
 .focus-page__subtitle {
   margin: -1rem 0 1.5rem;
   color: var(--shell-text-muted);
+}
+
+.focus-page__task-pill {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: fit-content;
+  margin: -0.75rem 0 1.5rem;
+  padding: 0.4rem 0.5rem 0.4rem 0.9rem;
+  border-radius: 999px;
+  background: var(--shell-green-soft);
+  color: var(--shell-green);
+  font-size: 0.85rem;
+}
+
+.focus-page__task-clear {
+  border: 0;
+  background: transparent;
+  color: var(--shell-green);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 0.2rem;
 }
 
 .focus-page__card {

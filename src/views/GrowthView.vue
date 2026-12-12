@@ -10,12 +10,32 @@ const authStore = useAuthStore()
 const totalSessions = ref(0)
 const currentStreak = ref(0)
 const longestStreak = ref(0)
+const growthHistory = ref([{ label: 'Planted seedling', date: 'Today' }])
 
-// TODO(backend): real growth-history entries need a dedicated table to
-// record each stage transition's date; not tracked yet.
-const growthHistory = ref([
-  { label: 'Planted seedling', date: 'Today' },
-])
+function formatMilestoneDate(date) {
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
+
+// Derives real growth-history milestones from completed session dates: a
+// "Planted seedling" entry for the first-ever session, then one entry per
+// stage reached, each dated by the session that crossed its threshold.
+function computeGrowthHistory(sessions) {
+  if (sessions.length === 0) return [{ label: 'Planted seedling', date: 'Today' }]
+
+  const sorted = [...sessions].sort((a, b) => a.startedAt - b.startedAt)
+  const history = [{ label: 'Planted seedling', date: formatMilestoneDate(sorted[0].startedAt) }]
+
+  let lastStage = 0
+  sorted.forEach((session, i) => {
+    const stage = getStageIndex(i + 1)
+    if (stage > lastStage) {
+      history.push({ label: `${STAGES[stage].label} stage reached`, date: formatMilestoneDate(session.startedAt) })
+      lastStage = stage
+    }
+  })
+
+  return history.reverse()
+}
 
 const stageIndex = computed(() => getStageIndex(totalSessions.value))
 const currentStage = computed(() => STAGES[stageIndex.value])
@@ -29,11 +49,13 @@ onMounted(async () => {
   const userId = authStore.user?.id
   if (!userId) return
   try {
-    const sessions = await fetchCompletedSessions(userId)
+    const rows = await fetchCompletedSessions(userId)
+    const sessions = rows.map((row) => ({ startedAt: new Date(row.started_at) }))
     totalSessions.value = sessions.length
-    const { current, longest } = computeStreaks(sessions.map((s) => new Date(s.started_at)))
+    const { current, longest } = computeStreaks(sessions.map((s) => s.startedAt))
     currentStreak.value = current
     longestStreak.value = longest
+    growthHistory.value = computeGrowthHistory(sessions)
   } catch (error) {
     console.error('Failed to load completed sessions', error)
   }

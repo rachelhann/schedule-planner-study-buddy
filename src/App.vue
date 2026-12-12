@@ -5,6 +5,7 @@ import { useAuthStore } from './stores/auth'
 
 const NAV_ITEMS = [
   { name: 'home', label: 'Home', to: '/' },
+  { name: 'tasks', label: 'Tasks', to: '/tasks' },
   { name: 'focus', label: 'Focus Session', to: '/focus' },
   { name: 'growth', label: 'Growth', to: '/growth' },
   { name: 'stats', label: 'Stats', to: '/stats' },
@@ -46,6 +47,10 @@ async function handleSignOut() {
             <svg v-if="item.name === 'home'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
               <path d="M3 10.5 12 3l9 7.5" />
               <path d="M5 9.5V21h5v-6h4v6h5V9.5" />
+            </svg>
+            <svg v-else-if="item.name === 'tasks'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+              <path d="M9 11.5 11 13.5 15.5 9" />
+              <rect x="4" y="4" width="16" height="16" rx="3" />
             </svg>
             <svg v-else-if="item.name === 'focus'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
               <circle cx="12" cy="12" r="9" />
