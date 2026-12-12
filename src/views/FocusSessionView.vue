@@ -1,5 +1,9 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useAuthStore } from '../stores/auth'
+import { logCompletedSession } from '../lib/studySessionsApi'
+
+const authStore = useAuthStore()
 
 const PRESETS = [
   { key: '25-5', label: '25 / 5', work: 25, break: 5 },
@@ -58,10 +62,21 @@ function tick() {
     completedSessions.value += 1
     mode.value = 'break'
     remainingSeconds.value = breakMinutes.value * 60
+    recordCompletedSession()
   } else {
     mode.value = 'work'
     remainingSeconds.value = workMinutes.value * 60
   }
+}
+
+function recordCompletedSession() {
+  const userId = authStore.user?.id
+  if (!userId) return
+  const endedAt = new Date()
+  const startedAt = new Date(endedAt.getTime() - workMinutes.value * 60000)
+  logCompletedSession(userId, startedAt.toISOString(), endedAt.toISOString()).catch((err) => {
+    console.error('Failed to save focus session', err)
+  })
 }
 
 function toggleRunning() {
