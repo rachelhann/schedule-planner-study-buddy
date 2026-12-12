@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useAuthStore } from '../stores/auth'
-import { fetchEvents, createEvent, updateEvent, deleteEvent as deleteEventRow } from '../lib/eventsApi'
+import { createCalendarFile } from '../lib/calendarExport'
+import { fetchEvents, fetchEventsForExport, createEvent, updateEvent, deleteEvent as deleteEventRow } from '../lib/eventsApi'
 import { fromPlannerDateTime, toPlannerDateTime } from '../lib/plannerTime'
 import { fetchProfile } from '../lib/profilesApi'
 
@@ -15,6 +16,9 @@ const loadError = ref('')
 const moveError = ref('')
 const saveError = ref('')
 const isSaving = ref(false)
+const isExporting = ref(false)
+const exportMessage = ref('')
+const exportError = ref('')
 
 const editingEvent = ref(null)
 const originalEvent = ref(null)
@@ -261,6 +265,41 @@ async function deleteEvent() {
   }
 }
 
+async function exportCalendar() {
+  if (isExporting.value) return
+
+  isExporting.value = true
+  exportMessage.value = ''
+  exportError.value = ''
+
+  try {
+    const rows = await fetchEventsForExport(authStore.user.id)
+    if (!rows.length) {
+      exportMessage.value = 'There are no calendar events to export yet.'
+      return
+    }
+
+    const content = createCalendarFile(rows, timeZone.value)
+    const url = URL.createObjectURL(new Blob([content], { type: 'text/calendar;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'study-buddy-calendar.ics'
+    document.body.append(link)
+    try {
+      link.click()
+    } finally {
+      link.remove()
+      // Give the browser time to start reading the file before revoking the URL.
+      setTimeout(() => URL.revokeObjectURL(url), 30_000)
+    }
+  } catch (error) {
+    console.error('Failed to export calendar', error)
+    exportError.value = 'Could not export the calendar. Please try again.'
+  } finally {
+    isExporting.value = false
+  }
+}
+
 onBeforeUnmount(stopEventDrag)
 
 onMounted(async () => {
@@ -348,8 +387,16 @@ onMounted(async () => {
           </h2>
           <button class="calendar-nav" @click="selectedDate = addDays(selectedDate, 7)"> &gt; </button>
         </div>
-        <button class="new-task-btn" @click="openNewEventDefault()">+ Add Event</button>
+        <div class="calendar-actions">
+          <button type="button" class="calendar-export-btn" :disabled="isExporting" @click="exportCalendar">
+            {{ isExporting ? 'Exporting…' : 'Export Calendar' }}
+          </button>
+          <button type="button" class="new-task-btn" @click="openNewEventDefault()">+ Add Event</button>
+        </div>
       </div>
+
+      <p v-if="exportError" role="alert" class="popup-error">{{ exportError }}</p>
+      <p v-else-if="exportMessage" role="status" class="calendar-timezone">{{ exportMessage }}</p>
 
       <div class="hour-range-picker">
         <label>
@@ -437,10 +484,39 @@ onMounted(async () => {
 
 .calendar-header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 16px;
   margin-bottom: 20px;
+}
+
+.calendar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.calendar-export-btn {
+  border: 1px solid var(--shell-border);
+  border-radius: 10px;
+  padding: 11px 16px;
+  background: var(--shell-card);
+  color: var(--shell-text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.calendar-export-btn:hover:not(:disabled) {
+  border-color: var(--shell-green);
+  color: var(--shell-green);
+}
+
+.calendar-export-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .calendar-nav-group {
@@ -787,8 +863,12 @@ onMounted(async () => {
     justify-content: center;
   }
 
-  .new-task-btn {
+  .calendar-actions {
     width: 100%;
+  }
+
+  .calendar-actions button {
+    flex: 1;
   }
 
   .hour-range-picker {
